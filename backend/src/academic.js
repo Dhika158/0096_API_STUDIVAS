@@ -3,7 +3,7 @@ const { q, fail } = require('./db');
 
 async function progress(uid) {
   const rows = await q(`SELECT v.*, s.name, s.academic_year FROM semester_summaries v
-    JOIN semesters s ON s.id=v.semester_id WHERE v.user_id=$1 ORDER BY s.start_date NULLS LAST, s.id`, [uid]);
+    JOIN semesters s ON s.id=v.semester_id WHERE s.user_id=$1 ORDER BY s.start_date NULLS LAST, s.id`, [uid]);
   let credits = 0, points = 0;
   const semesters = rows.map(r => {
     credits += r.total_credits; points += r.quality_points;

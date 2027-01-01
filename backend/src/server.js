@@ -2,9 +2,14 @@ require('dotenv').config();
 const express = require('express');
 const auth = require('./auth');
 const { resources, crud } = require('./resources');
+const security = require('./security');
 
 const app = express();
+app.disable('x-powered-by');
+app.use(security.headers);
 app.use(express.json());
+app.use(security.cleanBody);
+app.use(['/api/auth/login', '/api/auth/register'], security.limitAuth);
 app.get('/', (req, res) => res.json({ app: 'STUDIVA API', status: 'ok' }));
 app.use('/api/auth', auth.router);
 app.use('/api', auth.requireAuth);
