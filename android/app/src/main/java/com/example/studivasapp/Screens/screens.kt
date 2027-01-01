@@ -1,5 +1,8 @@
 package com.example.studivasapp
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,13 +12,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.*
 import com.google.gson.*
-import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.*
 
 @Composable
 fun AppNav() {
@@ -25,8 +30,8 @@ fun AppNav() {
     NavHost(nav, "home", Modifier.safeDrawingPadding().padding(16.dp)) {
         composable("home") { HomeScreen { nav.navigate(it) } }
         modules.forEach { m -> composable(m.path) { CrudScreen(m) } }
-        composable("progress") { InfoScreen("progress", "Progres Akademik") }
-        composable("statistics") { InfoScreen("statistics", "Statistik 30 Hari") }
+        composable("progress") { ProgressScreen() }
+        composable("statistics") { StatisticsScreen() }
         composable("profile") { InfoScreen("profile", "Profil") }
         composable("files") { FileScreen() }
     }
@@ -51,22 +56,32 @@ fun AuthScreen(vm: AuthViewModel = viewModel()) {
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("STUDIVA", style = MaterialTheme.typography.headlineLarge)
+        Text(if (register) "Buat akun baru" else "Masuk ke akun Anda")
         if (register) Input("Nama lengkap", name) { name = it }
         Input("Email", email) { email = it }
         Input("Kata sandi", pass, true) { pass = it }
         if (register) Input("Konfirmasi kata sandi", confirm, true) { confirm = it }
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Status(s)
-        Button({ vm.submit(register, name, email.trim(), pass, confirm) }, Modifier.fillMaxWidth(), enabled = !s.loading) {
-            Text(if (register) "Daftar" else "Masuk")
-        }
-        TextButton({ register = !register }) { Text(if (register) "Sudah punya akun" else "Buat akun") }
+        Button({
+            problem = when {
+                register && name.isBlank() -> "Nama wajib diisi"
+                !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() -> "Format email tidak valid"
+                pass.isEmpty() -> "Kata sandi wajib diisi"
+                register && pass.length < 8 -> "Kata sandi minimal 8 karakter"
+                register && pass != confirm -> "Konfirmasi kata sandi tidak sama"
+                else -> null
+            }
+            if (problem == null) vm.submit(register, name, email.trim(), pass, confirm)
+        }, Modifier.fillMaxWidth(), enabled = !s.loading) { Text(if (register) "Daftar" else "Masuk") }
+        TextButton({ register = !register; problem = null }) { Text(if (register) "Sudah punya akun" else "Buat akun") }
     }
 }
 
-// Tampilkan JSON sebagai teks yang mudah dibaca
 fun pretty(e: JsonElement, indent: String = ""): String = when {
     e.isJsonArray -> e.asJsonArray.joinToString("\n\n") { pretty(it, indent) }.ifEmpty { "$indent-" }
     e.isJsonObject -> e.asJsonObject.entrySet()
@@ -80,22 +95,21 @@ fun pretty(e: JsonElement, indent: String = ""): String = when {
     else -> indent + e.asString
 }
 
-@Composable
-fun HomeScreen(go: (String) -> Unit) {
-    val vm = viewModel { InfoViewModel("dashboard") }
-    val s by vm.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { vm.load() }
-    val menu = modules.map { it.path to it.title } + listOf("progress" to "Progres Akademik",
-        "statistics" to "Statistik Produktivitas", "files" to "Ekspor / Baca File", "profile" to "Profil")
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Dashboard", style = MaterialTheme.typography.headlineMedium)
-        Status(s)
-        s.data?.let { Card(Modifier.fillMaxWidth()) { Text(pretty(it), Modifier.padding(12.dp)) } }
-        menu.forEach { (route, title) -> Button({ go(route) }, Modifier.fillMaxWidth()) { Text(title) } }
-        OutlinedButton({ scope.launch { Repo.logout() } }, Modifier.fillMaxWidth()) { Text("Logout") }
-    }
+// Waktu dari server (UTC) ditampilkan dalam WIB
+fun localTime(value: String): String = if (!value.endsWith("Z")) value else runCatching {
+    val input = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    val output = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = TimeZone.getTimeZone("Asia/Jakarta") }
+    output.format(input.parse(value)!!)
+}.getOrDefault(value)
+
+fun pickDate(context: Context, done: (String) -> Unit) {
+    val c = Calendar.getInstance()
+    DatePickerDialog(context, { _, y, m, d -> done("%04d-%02d-%02d".format(Locale.US, y, m + 1, d)) },
+        c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
 }
+
+fun pickTime(context: Context, done: (String) -> Unit) =
+    TimePickerDialog(context, { _, h, m -> done("%02d:%02d".format(Locale.US, h, m)) }, 8, 0, true).show()
 
 @Composable
 fun InfoScreen(path: String, title: String) {
@@ -122,80 +136,119 @@ fun Picker(label: String, options: List<Pair<String, String>>, value: String, on
     }
 }
 
+fun optionsOf(f: Field, s: UiState): List<Pair<String, String>> = f.ref?.let { r ->
+    s.refs[r].orEmpty().map { it.str("id")!! to (it.str("course_name") ?: it.str("name") ?: "-") }
+} ?: f.options
+
 @Composable
 fun CrudScreen(m: Module) {
     val vm = viewModel { CrudViewModel(m) }
     val s by vm.state.collectAsState()
     var query by remember { mutableStateOf("") }
-    var editing by remember { mutableStateOf<JsonObject?>(null) } // kosong = data baru
+    var editing by remember { mutableStateOf<JsonObject?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
+    val filters = remember { mutableStateMapOf<String, String>() }
     LaunchedEffect(Unit) { vm.load() }
-    val items = s.data?.asJsonArray?.map { it.asJsonObject }.orEmpty()
+    val rows = s.data?.asJsonArray?.map { it.asJsonObject }.orEmpty()
+        .filter { row -> filters.all { (k, v) -> v.isEmpty() || row.str(k) == v } }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(m.title, style = MaterialTheme.typography.headlineMedium)
         Input("Cari", query) { query = it; vm.load(it) }
-        Button({ editing = JsonObject() }) { Text("Tambah") }
+        m.fields.filter { it.filter }.forEach { f ->
+            Picker("Filter ${f.label}", listOf("" to "Semua") + optionsOf(f, s), filters[f.key] ?: "") { filters[f.key] = it }
+        }
+        Button({ editing = JsonObject() }, Modifier.fillMaxWidth()) { Text("+ Tambah") }
         Status(s)
-        if (items.isEmpty() && !s.loading) Text("Belum ada data")
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(items) { item ->
-                Card(Modifier.fillMaxWidth().clickable { editing = item }) {
+        if (rows.isEmpty() && !s.loading) Text("Belum ada data")
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(rows) { row ->
+                Card(Modifier.fillMaxWidth().clickable { editing = row }) {
                     Column(Modifier.padding(12.dp)) {
-                        Text(item.str(m.titleKey) ?: "-", style = MaterialTheme.typography.titleMedium)
+                        Text(row.str(m.titleKey) ?: "-", style = MaterialTheme.typography.titleMedium)
                         m.fields.filter { it.key != m.titleKey }.forEach { f ->
-                            val raw = item.str(f.key) ?: return@forEach
-                            val shown = f.ref?.let { r -> s.refs[r]?.firstOrNull { it.str("id") == raw }
-                                ?.let { it.str("course_name") ?: it.str("name") } }
-                                ?: f.options.firstOrNull { it.first == raw }?.second ?: raw
-                            Text("${f.label.substringBefore(" (")}: $shown")
+                            val raw = row.str(f.key) ?: return@forEach
+                            val shown = optionsOf(f, s).firstOrNull { it.first == raw }?.second ?: localTime(raw)
+                            Text("${f.label}: $shown")
                         }
-                        item.str("deadline_label")?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                        TextButton({ deleting = item.str("id") }) { Text("Hapus") }
+                        row.str("deadline_label")?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                        TextButton({ deleting = row.str("id") }) { Text("Hapus") }
                     }
                 }
             }
         }
     }
 
-    editing?.let { item -> FormDialog(m, item, s, { editing = null }) { body ->
-        vm.save(item.str("id"), body) { editing = null }
+    editing?.let { row -> FormDialog(m, row, s, { editing = null }) { body ->
+        vm.save(row.str("id"), body) { editing = null }
     } }
     deleting?.let { id ->
         AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Hapus data ini?") },
+            text = { Text("Data yang terhubung dengannya bisa ikut terhapus.") },
             confirmButton = { TextButton({ vm.delete(id); deleting = null }) { Text("Hapus") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Batal") } })
     }
 }
 
+fun validate(m: Module, v: Map<String, String>): String? {
+    m.fields.forEach { f ->
+        val value = v[f.key]?.trim().orEmpty()
+        if (f.required && value.isEmpty()) return "${f.label} wajib diisi"
+        if (f.kind == Kind.NUMBER && value.isNotEmpty() && (value.toDoubleOrNull() ?: -1.0) < 0) return "${f.label} harus angka positif"
+    }
+    fun bad(a: String, b: String, strict: Boolean): Boolean {
+        val x = v[a].orEmpty().take(10); val y = v[b].orEmpty().take(10)
+        return x.isNotEmpty() && y.isNotEmpty() && if (strict) y.take(5) <= x.take(5) else y < x
+    }
+    if (bad("start_time", "end_time", true)) return "Jam selesai harus setelah jam mulai"
+    if (bad("start_date", "end_date", false)) return "Tanggal selesai tidak boleh sebelum mulai"
+    return null
+}
+
 @Composable
-fun FormDialog(m: Module, item: JsonObject, s: UiState, close: () -> Unit, save: (JsonObject) -> Unit) {
-    val values = remember(item) {
-        mutableStateMapOf<String, String>().apply { m.fields.forEach { f -> item.str(f.key)?.let { put(f.key, it) } } }
+fun FormDialog(m: Module, row: JsonObject, s: UiState, close: () -> Unit, save: (JsonObject) -> Unit) {
+    val context = LocalContext.current
+    var problem by remember { mutableStateOf<String?>(null) }
+    val values = remember(row) {
+        mutableStateMapOf<String, String>().apply { m.fields.forEach { f -> row.str(f.key)?.let { put(f.key, localTime(it)) } } }
     }
     AlertDialog(onDismissRequest = close,
         title = { Text(m.title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Status(s)
                 m.fields.forEach { f ->
-                    val options = f.ref?.let { r -> s.refs[r].orEmpty().map {
-                        it.str("id")!! to (it.str("course_name") ?: it.str("name") ?: "-") } } ?: f.options
                     val value = values[f.key].orEmpty()
-                    if (f.ref != null || f.options.isNotEmpty()) Picker(f.label, options, value) { values[f.key] = it }
-                    else Input(f.label, value) { values[f.key] = it }
+                    val label = if (f.required) "${f.label} *" else f.label
+                    val set = { v: String -> values[f.key] = v }
+                    when {
+                        f.ref != null || f.options.isNotEmpty() -> Picker(label, optionsOf(f, s), value, set)
+                        f.kind == Kind.DATE || f.kind == Kind.TIME || f.kind == Kind.DATETIME ->
+                            OutlinedButton({
+                                when (f.kind) {
+                                    Kind.DATE -> pickDate(context, set)
+                                    Kind.TIME -> pickTime(context, set)
+                                    else -> pickDate(context) { d -> pickTime(context) { t -> set("$d $t") } }
+                                }
+                            }, Modifier.fillMaxWidth()) { Text("$label: ${value.ifEmpty { "pilih" }}") }
+                        else -> Input(label, value, onChange = set)
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton({
-                val body = JsonObject()
-                m.fields.forEach { f ->
-                    val v = values[f.key]?.trim()
-                    if (!v.isNullOrEmpty()) body.addProperty(f.key, v)
-                    else if (item.str(f.key) != null) body.add(f.key, JsonNull.INSTANCE)
+                problem = validate(m, values)
+                if (problem == null) {
+                    val body = JsonObject()
+                    m.fields.forEach { f ->
+                        val v = values[f.key]?.trim()
+                        if (!v.isNullOrEmpty()) body.addProperty(f.key, v)
+                        else if (row.str(f.key) != null) body.add(f.key, JsonNull.INSTANCE)
+                    }
+                    save(body)
                 }
-                save(body)
             }, enabled = !s.loading) { Text("Simpan") }
         },
         dismissButton = { TextButton(close) { Text("Batal") } })
