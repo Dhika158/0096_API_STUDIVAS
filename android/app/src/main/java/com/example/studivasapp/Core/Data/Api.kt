@@ -1,4 +1,4 @@
-package com.example.studivasapp
+package com.example.studivasapp.core.data
 
 import android.content.Context
 import android.content.SharedPreferences
