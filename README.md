@@ -5,7 +5,6 @@ Backend: jalankan backend/sql/schema.sql, salin .env.example ke .env, npm instal
 Android: adb reverse tcp:3000 tcp:3000, lalu Run.
 
 Database: jalankan backend/sql/schema.sql, lalu backend/sql/migration_02.sql (masing-masing satu kali).
-# STUDIVA
 
 Personal Academic Management System untuk mahasiswa.
 
